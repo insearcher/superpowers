@@ -1,0 +1,15 @@
+{
+  "name": "superpowers-dev",
+  "description": "Development marketplace for forked Superpowers skills library",
+  "owner": {
+    "name": "Maxim Frolov"
+  },
+  "plugins": [
+    {
+      "name": "superpowers",
+      "description": "Core skills library with modified SDD pipeline: intake interview, confidence threshold, parallel dispatch",
+      "version": "5.1.0",
+      "source": "./"
+    }
+  ]
+}
