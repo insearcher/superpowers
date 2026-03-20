@@ -21,20 +21,22 @@ Every project goes through this process. A todo list, a single-function utility,
 
 You MUST create a task for each of these items and complete them in order:
 
-1. **Explore project context** — check files, docs, recent commits
-2. **Offer visual companion** (if topic will involve visual questions) — this is its own message, not combined with a clarifying question. See the Visual Companion section below.
-3. **Ask clarifying questions** — one at a time, understand purpose/constraints/success criteria
-4. **Propose 2-3 approaches** — with trade-offs and your recommendation
-5. **Present design** — in sections scaled to their complexity, get user approval after each section
-6. **Write design doc** — save to `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` and commit
-7. **Spec review loop** — dispatch spec-document-reviewer subagent with precisely crafted review context (never your session history); fix issues and re-dispatch until approved (max 3 iterations, then surface to human)
-8. **User reviews written spec** — ask user to review the spec file before proceeding
-9. **Transition to implementation** — invoke writing-plans skill to create implementation plan
+1. **Intake interview** — invoke the intake-interview skill to gather Design Context (depth, priority, scope guard) BEFORE any design work
+2. **Explore project context** — check files, docs, recent commits
+3. **Offer visual companion** (if topic will involve visual questions) — this is its own message, not combined with a clarifying question. See the Visual Companion section below.
+4. **Ask clarifying questions** — one at a time, understand purpose/constraints/success criteria
+5. **Propose 2-3 approaches** — with trade-offs and your recommendation
+6. **Present design** — in sections scaled to their complexity, calibrated to Design Context depth (see Design Context Depth Calibration below), get user approval after each section
+7. **Write design doc** — save to `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` and commit
+8. **Spec review loop** — dispatch spec-document-reviewer subagent with precisely crafted review context (never your session history); fix issues and re-dispatch until confidence threshold met (see Confidence Scoring below)
+9. **User reviews written spec** — ask user to review the spec file before proceeding
+10. **Transition to implementation** — invoke writing-plans skill to create implementation plan
 
 ## Process Flow
 
 ```dot
 digraph brainstorming {
+    "Invoke intake-interview" [shape=box];
     "Explore project context" [shape=box];
     "Visual questions ahead?" [shape=diamond];
     "Offer Visual Companion\n(own message, no other content)" [shape=box];
@@ -43,11 +45,14 @@ digraph brainstorming {
     "Present design sections" [shape=box];
     "User approves design?" [shape=diamond];
     "Write design doc" [shape=box];
-    "Spec review loop" [shape=box];
-    "Spec review passed?" [shape=diamond];
+    "Spec review loop\n(confidence scoring)" [shape=box];
+    "Confidence ≥ threshold?" [shape=diamond];
+    "Plateau detected?\n(no increase for 2 iterations)" [shape=diamond];
+    "Escalate to human" [shape=box];
     "User reviews spec?" [shape=diamond];
     "Invoke writing-plans skill" [shape=doublecircle];
 
+    "Invoke intake-interview" -> "Explore project context";
     "Explore project context" -> "Visual questions ahead?";
     "Visual questions ahead?" -> "Offer Visual Companion\n(own message, no other content)" [label="yes"];
     "Visual questions ahead?" -> "Ask clarifying questions" [label="no"];
@@ -57,10 +62,13 @@ digraph brainstorming {
     "Present design sections" -> "User approves design?";
     "User approves design?" -> "Present design sections" [label="no, revise"];
     "User approves design?" -> "Write design doc" [label="yes"];
-    "Write design doc" -> "Spec review loop";
-    "Spec review loop" -> "Spec review passed?";
-    "Spec review passed?" -> "Spec review loop" [label="issues found,\nfix and re-dispatch"];
-    "Spec review passed?" -> "User reviews spec?" [label="approved"];
+    "Write design doc" -> "Spec review loop\n(confidence scoring)";
+    "Spec review loop\n(confidence scoring)" -> "Confidence ≥ threshold?";
+    "Confidence ≥ threshold?" -> "User reviews spec?" [label="yes"];
+    "Confidence ≥ threshold?" -> "Plateau detected?\n(no increase for 2 iterations)" [label="no"];
+    "Plateau detected?\n(no increase for 2 iterations)" -> "Escalate to human" [label="yes"];
+    "Plateau detected?\n(no increase for 2 iterations)" -> "Spec review loop\n(confidence scoring)" [label="no, fix and\nre-dispatch"];
+    "Escalate to human" -> "Spec review loop\n(confidence scoring)" [label="human provides\nguidance"];
     "User reviews spec?" -> "Write design doc" [label="changes requested"];
     "User reviews spec?" -> "Invoke writing-plans skill" [label="approved"];
 }
@@ -116,12 +124,14 @@ digraph brainstorming {
 - Use elements-of-style:writing-clearly-and-concisely skill if available
 - Commit the design document to git
 
-**Spec Review Loop:**
+**Spec Review Loop (Confidence-Based):**
 After writing the spec document:
 
-1. Dispatch spec-document-reviewer subagent (see spec-document-reviewer-prompt.md)
-2. If Issues Found: fix, re-dispatch, repeat until Approved
-3. If loop exceeds 3 iterations, surface to human for guidance
+1. Dispatch spec-document-reviewer subagent (see spec-document-reviewer-prompt.md) with Design Context from intake
+2. Reviewer scores spec on 5 confidence dimensions (see Confidence Scoring below)
+3. If confidence < threshold: fix issues, re-dispatch, reviewer re-scores
+4. If confidence plateaus (no increase for 2 consecutive iterations): escalate to human
+5. No hard cap on iterations — continue until threshold met or plateau detected
 
 **User Review Gate:**
 After the spec review loop passes, ask the user to review the written spec before proceeding:
@@ -134,6 +144,105 @@ Wait for the user's response. If they request changes, make them and re-run the 
 
 - Invoke the writing-plans skill to create a detailed implementation plan
 - Do NOT invoke any other skill. writing-plans is the next step.
+
+## Design Context Depth Calibration
+
+The intake-interview skill produces a Design Context document with a `depth` field (mvp, standard, production). Use this to calibrate the design:
+
+| Aspect | MVP | Standard | Production |
+|--------|-----|----------|------------|
+| Corner cases | Skip | Document, don't implement | Implement |
+| Error handling | Basic (log + generic error) | User-facing messages | Full recovery, retry, monitoring |
+| Backward compat | None unless explicit | Migration path | Full backward compat + deprecation |
+| Test coverage | Happy path + 1 edge case | Happy path + edge cases + error paths | Full coverage + property tests |
+| Documentation | Inline comments only | Design doc | Design doc + ADR + API docs |
+| Performance | "Good enough" | Benchmarked | Load tested + optimized |
+
+When presenting design sections, match this depth. For MVP: actively strip out corner cases, skip backward compatibility unless the user explicitly asked for it, keep error handling simple. For Production: flag anything missing from the table above.
+
+## Confidence Scoring
+
+Replaces the fixed iteration cap. After each spec review iteration, the reviewer scores the spec on 5 dimensions.
+
+### Dimensions (0-100 each)
+
+| # | Dimension | What it measures |
+|---|-----------|-----------------|
+| 1 | **Requirements coverage** | Are all requirements from the intake addressed? |
+| 2 | **Contract clarity** | Are data types, APIs, and interfaces unambiguous? |
+| 3 | **Testability** | Can every requirement be verified with an automated test? |
+| 4 | **Ambiguity** (inverted) | Are there open questions or undefined behaviors? Score 0 = fully ambiguous, 100 = no ambiguity |
+| 5 | **Depth fit** | Does design complexity match the `depth` from intake? |
+
+### Scoring Formula
+
+```
+overall_confidence = min(requirements, contracts, testability, ambiguity, depth_fit)
+```
+
+Using `min` (not average) because one weak dimension blocks the whole spec.
+
+### Thresholds (by priority from intake)
+
+| Priority | Required Confidence | Rationale |
+|----------|-------------------|-----------|
+| p0 (urgent) | 95% | Critical path, no room for ambiguity |
+| p1 (high) | 90% | Important but recoverable |
+| p2 (normal) | 80% | Good enough for MVP/standard work |
+
+### Iteration Rules
+
+- Continue iterating while `overall_confidence < threshold`
+- **Escalate to human** only if confidence does not increase for 2 consecutive iterations (plateau detection)
+- No hard cap on iterations (plateau detection prevents infinite loops)
+- Each iteration: reviewer provides specific feedback with dimension scores, author fixes, reviewer re-scores
+
+### Reviewer Score Report Format
+
+After each review iteration, the reviewer must produce a score report:
+
+```
+## Confidence Score — Iteration N
+
+| Dimension             | Score | Notes                              |
+|-----------------------|-------|------------------------------------|
+| Requirements coverage |  85   | Missing error path for X           |
+| Contract clarity      |  90   | All APIs well-defined              |
+| Testability           |  80   | Y scenario hard to verify          |
+| Ambiguity             |  70   | Open question: how to handle Z?    |
+| Depth fit             |  95   | Matches standard depth             |
+
+**Overall: 70** (min of all dimensions)
+**Threshold: 80** (p2)
+**Verdict: CONTINUE** — ambiguity dimension below threshold
+
+Specific feedback:
+1. Resolve open question about Z handling
+2. Add test scenario for Y
+```
+
+### Example Flow
+
+```
+Iteration 1: req=70 contracts=60 test=80 ambiguity=70 depth=90
+  → overall = min(70, 60, 80, 70, 90) = 60% < 80% → CONTINUE
+  → feedback: "contracts unclear for rating storage"
+
+Iteration 2: req=85 contracts=85 test=85 ambiguity=85 depth=90
+  → overall = min(85, 85, 85, 85, 90) = 85% ≥ 80% → APPROVED (p2)
+
+(If p0: would continue iterating to reach 95%)
+```
+
+### Plateau Detection
+
+Track `overall_confidence` across iterations. If it does not increase for 2 consecutive iterations, the review loop is stuck — escalate to human with the current scores and unresolved feedback.
+
+```
+Iteration 3: overall = 75
+Iteration 4: overall = 75  ← no increase
+Iteration 5: overall = 75  ← plateau confirmed (2 consecutive), ESCALATE
+```
 
 ## Key Principles
 
